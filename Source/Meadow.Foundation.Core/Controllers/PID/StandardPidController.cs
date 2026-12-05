@@ -25,14 +25,8 @@ namespace Meadow.Foundation.Controllers.Pid
         {
             var now = DateTime.UtcNow;
 
-            // time delta (how long since last calculation)
-            var dt = now - _lastUpdateTime;
-            // seconds is better than ticks to bring our calculations into perspective
-            //var seconds = (float)(dt.Ticks / 10000 / 1000);
-            var seconds = (dt.Ticks / 10000f / 1000f);
-
-            // if no time has passed, don't make any changes.
-            if (dt.Ticks <= 0.0) return _lastControlOutputValue;
+            // time step: the first update and long pauses (stale feedback) don't count as elapsed time
+            if (!TryGetTimeStep(now, out var seconds)) return _lastControlOutputValue;
 
             // copy vars
             var input = ActualInput;
@@ -40,42 +34,37 @@ namespace Meadow.Foundation.Controllers.Pid
 
             // calculate the error (how far we are from target)
             var error = target - input;
-            //Resolver.Log.Info("Actual: " + ActualInput.ToString("N1") + ", Error: " + error.ToString("N1"));
 
-            // calculate the integral
-            _integral += error * seconds; // add to the integral history
-            var integral = (1 / (IntegralComponent * 60)) * _integral; // calculate the integral action
+            // an integral time of 0 (the default) means no integral action
+            var hasIntegral = IntegralComponent > 0;
+            var integralGain = hasIntegral ? 1f / (IntegralComponent * 60) : 0f;
 
             // calculate the derivative (rate of change, slope of line) term
-            var diff = (error - _lastError) / seconds;
+            var diff = seconds > 0 ? (error - _lastError) / seconds : 0f;
             var derivative = (DerivativeComponent * 60) * diff;
 
-            // add the appropriate corrections
-            var control = ProportionalComponent * (error + integral + derivative);
-
-            //
-            //Resolver.Log.Info("PID Control (preclamp): " + control.ToString("N4"));
-
-            // clamp
-            if (control > OutputMax) control = OutputMax;
-            if (control < OutputMin) control = OutputMin;
-
-            //Resolver.Log.Info("PID Control (postclamp): " + control.ToString("N4"));
+            float integral = 0;
+            float control;
+            if (hasIntegral)
+            {
+                control = IntegrateWithAntiWindup(error, seconds,
+                    i => ProportionalComponent * (error + integralGain * i + derivative));
+                integral = integralGain * _integral;
+            }
+            else
+            {
+                control = ProportionalComponent * (error + derivative);
+            }
 
             if (OutputTuningInformation)
             {
-                Resolver.Log.Info("SP+PV+PID+O," + target.ToString() + "," + input.ToString() + "," +
+                Resolver.Log?.Info("SP+PV+PID+O," + target.ToString() + "," + input.ToString() + "," +
                     ProportionalComponent.ToString() + "," + integral.ToString() + "," +
                     derivative.ToString() + "," + control.ToString());
             }
 
-            // persist our state variables
-            _lastControlOutputValue = control;
-            _lastError = error;
-            _lastUpdateTime = now;
-
-            return control;
+            // clamp, keep the output finite and persist our state variables
+            return FinishUpdate(control, error, now, seconds);
         }
-
     }
 }
