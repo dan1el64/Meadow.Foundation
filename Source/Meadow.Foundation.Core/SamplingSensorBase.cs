@@ -47,8 +47,18 @@ namespace Meadow.Foundation
         /// </summary>
         public UNIT Conditions
         {
-            get => IsSampling ? _conditions : Read().Result;
+            get => IsSampling ? _conditions : ReadConditionsOnDemand();
             protected set => _conditions = value;
+        }
+
+        /// <summary>
+        /// Reads the sensor when <see cref="Conditions"/> is requested while not sampling.
+        /// Derived classes can override this to bound how long the caller may wait.
+        /// </summary>
+        /// <returns>The current conditions</returns>
+        protected virtual UNIT ReadConditionsOnDemand()
+        {
+            return Read().Result;
         }
 
         /// <summary>
